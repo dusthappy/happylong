@@ -35,7 +35,7 @@ metadata:
 
 ### ① Checkpoint
 
-- First confirm that the current agent session has a stable identity: prefer `HY_SESSION_ID` in the session launch environment (Codex can use `CODEX_THREAD_ID` automatically), or pass the same leading `--session-id` on every tool invocation. The ID must remain unchanged for the entire long-running session and across context compaction. If none is available, stop and ask for configuration; never invent a temporary ID.
+- First confirm that the current agent session has a stable identity: `--session-id` precedes `HY_SESSION_ID`, then Cursor uses `CURSOR_CONVERSATION_ID` automatically and Codex uses `CODEX_THREAD_ID` automatically. A cross-agent handoff uses the same `HY_SESSION_ID` or leading `--session-id`. The ID must remain unchanged for the entire long-running session and across context compaction. If none is available, stop and ask for configuration; never invent a temporary ID.
 - Run `python3 happlylong.py session show` to resolve the current agent session's isolated binding, then route by its state (never read the legacy `current.yaml` directly):
   - **Has `--title` (highest priority)** → this is an explicit new-PRD signal. Resolve the project, then go directly to step ② to create and bind; do not present the bind-existing/create-new choice. Even if the session is already bound, open a new iteration and let the tool move the old binding to `previous`. On a same-day slug collision, ask for a new `--slug` (a recommended suffix is fine) or cancellation; never reinterpret the request as reuse.
   - **No `--title`, unbound** → run `python3 happlylong.py iter list [project]` to show valid candidates, then Ask-First whether to bind an existing iteration or create a new one. A recommendation may follow from the original intent, but never choose for the user. Bind existing: collect only the missing project/iteration ID, run `session set`, verify with `session show`, re-enter this routing step, and resume the original `/hy-req`. Create new: preserve trailing text, resolve the project, confirm the proposed title/slug/type, then go to step ②. Invalid project/iteration or incomplete input creates no artifacts; show candidates and ask again until success or explicit cancellation.
@@ -132,6 +132,7 @@ Complete the template without changing its structure: revision history / backgro
 
 | Date | Change |
 |------|--------|
+| 2026-11-17 | Use Cursor's `CURSOR_CONVERSATION_ID` automatically instead of requiring a hand-written temporary ID. |
 | 2026-11-06 | Add on-demand Feishu CLI/image guidance using existing iteration attachments and keeping account/business data separate. |
 | 2026-10-16 | Require requirement-linked product prototypes to open directly as local HTML. |
 | 2026-10-15 | Add project-level prototype paths, source traceability, and business-delivery boundaries. |

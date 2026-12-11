@@ -24,7 +24,7 @@ metadata:
 
 - **产品原型**：`workspace/{project}/prototype/` 跨迭代展示完整流程，通过来源迭代和覆盖表追踪版本；原型 `ready` 不等于业务 AC 或阶段完成。
 - **状态机 SSOT**：`workspace/{project}/iterations/{id}/_index.yaml → stages`（prd/dev/smoke 三阶段；契约闭合状态另记 `contract` 字段）。
-- **会话**：每个代理会话独占一个原子写入的绑定文件 `.hy/session/bindings/{hash}.yaml`，命令缺省时只从当前会话补全。active/previous 都必须显式携带 `project`、`iteration_id` 与规范 `iteration_path`，唯一指向 `workspace/{project}/iterations/{iteration_id}`。身份优先级为前置 `--session-id` → `HY_SESSION_ID` → `CODEX_THREAD_ID`；所有入口对同一 ID 得到同一摘要，原始 ID 不落盘。缺少可信 ID 或 workspace 归属不一致时 fail closed，绝不回退共享 `.hy/session/current.yaml`。
+- **会话**：每个代理会话独占一个原子写入的绑定文件 `.hy/session/bindings/{hash}.yaml`，命令缺省时只从当前会话补全。active/previous 都必须显式携带 `project`、`iteration_id` 与规范 `iteration_path`，唯一指向 `workspace/{project}/iterations/{iteration_id}`。身份优先级为前置 `--session-id` → `HY_SESSION_ID` → `CURSOR_CONVERSATION_ID` → `CODEX_THREAD_ID`；所有入口对同一 ID 得到同一摘要，原始 ID 不落盘。缺少可信 ID 或 workspace 归属不一致时 fail closed，绝不回退共享 `.hy/session/current.yaml`。
 - **未绑定入口**：执行型 `/hy-*` 或自然语言请求先 `session show`；未绑定时 `iter list` 后 Ask-First 循环选择“绑定已有 / 创建新迭代”。仅显式 `/hy-req --title` 代表确定新 PRD，可补齐项目后直接创建。全局项目看板、框架源码维护、诊断与开源/发版准备不属于业务迭代，不触发该门禁。
 
 ## 命令速查
@@ -55,7 +55,7 @@ metadata:
 | 冒烟没过 | `/hy-fix`（修复）→ `/hy-test`（重跑失败项） |
 | 怀疑实现质量 | `/hy-review` |
 | 换项目/换迭代 | `python3 happlylong.py session set {project} {iteration_id}` 或重开 `/hy-req`；切回上一绑定用 `session back` |
-| 多 Agent / 多会话并行 | Codex 自动按 `CODEX_THREAD_ID` 隔离；其他 Agent 在各自会话启动环境设置稳定且唯一的 `HY_SESSION_ID`，压缩前后保持不变，再分别执行 `session set` 或 `/hy-req`；同一逻辑会话串行交接时复用同一 ID，同一 ID 不允许并发写 |
+| 多 Agent / 多会话并行 | Cursor 按 `CURSOR_CONVERSATION_ID`、Codex 按 `CODEX_THREAD_ID` 自动隔离；其他 Agent 在各自会话启动环境设置稳定且唯一的 `HY_SESSION_ID`，压缩前后保持不变，再分别执行 `session set` 或 `/hy-req`；同一逻辑会话串行交接时复用同一 ID，同一 ID 不允许并发写 |
 | 新项目接入 | `/hy-project`（三模式：单仓 / FE+BE 双仓 / 共享后端+子项目） |
 | 构建或查看产品原型 | `prototype init {project}` → 基于明确的路线图/PRD/覆盖表制作原型 → `prototype show {project}` → 双击 HTML 或 `prototype preview {project} --open`；不启动服务，验证文件页交互并标注模拟能力，业务阶段保持独立 |
 | 查看所有项目及迭代进度 | `/hy-dashboard` → 打开 `workspace/dashboard.html`；数据变化后再次执行技能刷新 |
@@ -85,10 +85,11 @@ metadata:
 | 日期 | 变更 |
 |------|------|
 | 2026-11-18 | 增加全局项目看板 `/hy-dashboard`，生成或刷新单份本地 HTML。 |
+| 2026-11-17 | 会话身份加入 Cursor 的 `CURSOR_CONVERSATION_ID`。 |
 | 2026-10-15 | 增加项目级产品原型的路径、来源与业务交付边界。 |
 
 ## [Next Steps]
 
 - 新需求 → `/hy-req --project {project} --title {title}`
-- 先体检环境 → `python3 happlylong.py --session-id {stable-session-id} doctor`（已有 `HY_SESSION_ID` 或 Codex 自动身份时可省略前置参数）
+- 先体检环境 → `python3 happlylong.py --session-id {stable-session-id} doctor`（已有 `HY_SESSION_ID`、Cursor 或 Codex 自动身份时可省略前置参数）
 - 看约束与质量线 → `/hy-spec`

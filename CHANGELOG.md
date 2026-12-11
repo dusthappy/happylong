@@ -12,6 +12,10 @@
 
 ### Added
 
+- 2026-12-11 · **看板 Git 标记 / Dashboard Git marks**
+  - 中文：看板标出已纳入 Git 的项目与仓库。仓库目录下有 `.git` 即算纳入，判断不调用 git、不读仓库内容。左侧项目名旁用图标标记，全部仓库纳入时是实心，部分纳入时是空心；右侧项目名后写明 `Git` 或 `Git 3/4`，仓库清单里逐个标注，悬停可以看到具体是哪些仓库。
+  - English: The dashboard marks the projects and repositories that are under Git. A repository counts when its directory holds a `.git` entry; the check never runs git or reads the repository. On the left, an icon beside the project name is solid when every repository is under Git and hollow when only some are. On the right, the project name is followed by `Git` or a share such as `Git 3/4`, each repository in the list carries the icon, and hovering lists the repositories.
+
 - 2026-11-19 · **全栈目录 / Full stack directories**
   - 中文：看板展示同仓的前后端分工。需要细化目录时，在项目 `profile.yaml` 的仓库登记项中配置可选的 `fullstack_paths.frontend` 或 `fullstack_paths.backend`，也可以配置两侧，刷新后即可查看。使用仓库相对路径，`.` 代表仓库根目录。
   - English: The dashboard shows which repositories serve both frontend and backend. To show the directories for either side, set `fullstack_paths.frontend` and/or `fullstack_paths.backend` in the repository's project profile entry, then refresh. Paths are relative to the repository root. Use `.` for the root itself.
@@ -27,6 +31,12 @@
 - 2026-10-15：项目级 `prototype/` 目录与 `iterations/` 平级；新增 `prototype init|show`，`project new` 自动建原型骨架；元数据记录入口、状态和同项目来源迭代，校验路径与入口，安全补建缺件且不覆盖现有内容；`doctor` 支持原型检查与缺件补建；存量项目完全没有原型目录时仅提醒、不计入问题且不写文件，可按需 `prototype init` 或 `doctor --fix` 初始化，已有目录缺件或清单非法仍报错。
 
 ### Changed
+
+- 2026-12-10 · **看板目录排序 / Dashboard directory sorting**
+  - 中文：看板左侧的项目目录可以排序。默认按最后会话时间，最近在做的项目排在前面，每个项目名下方标出这个时间；在目录上方可切换为按迭代数量，选择只在当前页面有效。最后会话时间取「会话最近一次绑定到该项目的时间」与「该项目迭代最近一次更新时间」中较晚的一个，看板只读取会话绑定，不改动它。右侧的项目分区仍按注册表顺序。
+  - English: The project directory on the left of the dashboard can be sorted. It defaults to last session, so the projects worked on most recently come first, and each project shows that time under its name. A control above the directory switches to iteration count, and the choice lasts for the current page only. Last session is the later of the most recent time a session bound to the project and the most recent update to one of its iterations. The dashboard only reads session bindings and never changes them. The project sections on the right keep the registry order.
+
+- 2026-11-17：会话身份增加 Cursor 适配器。优先级为 `--session-id` → `HY_SESSION_ID` → `CURSOR_CONVERSATION_ID` → `CODEX_THREAD_ID`；`CURSOR_CONVERSATION_ID` 与该聊天的 `conversation_id` 相同，跨轮次和上下文压缩保持不变。`CURSOR_REQUEST_ID` 每轮变化，不作为会话身份。同步配置、双语指令、README 与会话优先级测试。
 
 - 2026-10-16：双语原型模板、README、AGENTS 与相关 Skill 明确原型须直接打开本地 HTML，不以 Node/npm、服务或构建作为预览前提；规定本地资源兼容、文件页存储退化与导出、HTTP 数据隔离，并要求 `ready` 前实际进行 `file://` 交互验证。
 

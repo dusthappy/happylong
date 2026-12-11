@@ -21,7 +21,8 @@ paths:
 
 session:
   binding_schema: 3
-  identity_priority: ['--session-id', HY_SESSION_ID, CODEX_THREAD_ID]
+  # 显式参数与可移植环境变量优先；Cursor / Codex 只在前面都为空时自动接管。
+  identity_priority: ['--session-id', HY_SESSION_ID, CURSOR_CONVERSATION_ID, CODEX_THREAD_ID]
   portable_identity: HY_SESSION_ID
   hash_namespace: happlylong.session.v1
   # 每条 active/previous 绑定都显式归属 workspace/{project}，工具按规范路径读写并校验。

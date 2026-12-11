@@ -5,7 +5,7 @@ alwaysApply: true
 
 # happlylong 代理行为规范
 
-> **版本**: 0.1.2 | **更新**: 2026-11-18
+> **版本**: 0.1.2 | **更新**: 2026-12-11
 > happlylong（缩写 **hy**）是服务于 `workspace/` 下多个个人项目的产研工作台。
 > 设计基调：**单轨轻链路、零平台镜像、工具即真相**。
 
@@ -49,7 +49,7 @@ happlylong/                     ← 框架根（本文件所在目录）
 | 导航 | `/hy-guide` | 框架地图与链路导航 |
 | 职责链 | `/hy-roles` | PM/架构师/开发者三人格合一（澄清/把关/守护），只评审不落盘 |
 | 项目/软链/原型 | `/hy-project` | 新项目登记、软链三模式、原型目录、pending 补链 |
-| 全局项目看板 | `/hy-dashboard` | 刷新所有项目的仓库分工、迭代与状态，直接打开单份 HTML |
+| 全局项目看板 | `/hy-dashboard` | 刷新所有项目的仓库分工、迭代与状态，直接打开单份 HTML；左侧目录可按最后会话时间或迭代数量排序，项目名旁标出 Git |
 | 开迭代+PRD | `/hy-req --project X --title T` | 显式 `--title` 必定新建并绑定；无 title 时按会话状态续填/修订，未绑定则 Ask-First 绑定已有或创建新迭代 |
 | 开发 | `/hy-dev` | 四阶段状态机（契约兜底→计划→实现→自检）+ 仓间自动串联 |
 | 修复 | `/hy-fix` | 系统化缺陷修复（fix-*.md 留痕） |
@@ -57,7 +57,7 @@ happlylong/                     ← 框架根（本文件所在目录）
 | 冒烟 | `/hy-test` | smoke.md（AC↔结果↔证据），fail 回 /hy-fix |
 | 知识库 | `/hy-knowledge` | 代码注入（bootstrap 冷启动）+ 迭代变动沉淀（iteration） |
 
-**跨 Agent 会话隔离**：每个代理会话只绑定一个迭代，并且该绑定必须显式归属唯一的 `workspace/{project}`。active 与 previous 记录都必须包含 `project`、`iteration_id`、`iteration_path`，其中路径只能是 `workspace/{project}/iterations/{iteration_id}`；工具在读写边界 fail closed 校验，禁止只凭迭代 ID、最近记录或 cwd 推断 workspace。身份优先级为命令前置 `--session-id` → `HY_SESSION_ID` → 已知平台适配器 `CODEX_THREAD_ID`；所有入口对同一个原始 ID 计算相同的带命名空间 SHA-256 摘要，原始 ID 不落盘。其他 Agent 必须在会话启动环境注入稳定且唯一的 `HY_SESSION_ID`，并在上下文压缩、进程续跑期间保持不变；跨 Agent 交接同一逻辑会话时双方使用同一 ID，但同一时刻只允许一个写入者，真正并行必须使用不同 ID。执行 hy 命令前先 `session show` 核对 `session_scope.fingerprint`：与其他并行会话相同即已串线，必须立即换用独立 ID；任何具名共享 ID（如主会话线 ID）同一时刻只归一个会话使用，禁止第二个会话复用。支持 SessionStart hook 的平台（如 ZCode）应在工作台配置 hook，把 `${CLAUDE_SESSION_ID}` 经 additionalContext 注入为每会话唯一的 `--session-id hy-<CLAUDE_SESSION_ID>`，从供给侧避免共享 ID 串线。没有可信 ID 时绑定相关命令必须 fail closed，禁止读取或写入共享 `.hy/session/current.yaml`。
+**跨 Agent 会话隔离**：每个代理会话只绑定一个迭代，并且该绑定必须显式归属唯一的 `workspace/{project}`。active 与 previous 记录都必须包含 `project`、`iteration_id`、`iteration_path`，其中路径只能是 `workspace/{project}/iterations/{iteration_id}`；工具在读写边界 fail closed 校验，禁止只凭迭代 ID、最近记录或 cwd 推断 workspace。身份优先级为命令前置 `--session-id` → `HY_SESSION_ID` → Cursor 适配器 `CURSOR_CONVERSATION_ID` → Codex 适配器 `CODEX_THREAD_ID`；所有入口对同一个原始 ID 计算相同的带命名空间 SHA-256 摘要，原始 ID 不落盘。Cursor Agent 注入的 `CURSOR_CONVERSATION_ID` 与该聊天的 `conversation_id` 相同，同一条聊天在后续轮次和上下文压缩后保持不变；Codex 注入 `CODEX_THREAD_ID`。空白值跳过，取优先级中第一个非空值。其他 Agent 必须在会话启动环境注入稳定且唯一的 `HY_SESSION_ID`，并在上下文压缩、进程续跑期间保持不变；跨 Agent 交接同一逻辑会话时双方使用同一 ID，但同一时刻只允许一个写入者，真正并行必须使用不同 ID。执行 hy 命令前先 `session show` 核对 `session_scope.fingerprint`：与其他并行会话相同即已串线，必须立即换用独立 ID；任何具名共享 ID（如主会话线 ID）同一时刻只归一个会话使用，禁止第二个会话复用。支持 SessionStart hook 的平台（如 ZCode）应在工作台配置 hook，把 `${CLAUDE_SESSION_ID}` 经 additionalContext 注入为每会话唯一的 `--session-id hy-<CLAUDE_SESSION_ID>`，从供给侧避免共享 ID 串线。没有可信 ID 时绑定相关命令必须 fail closed，禁止读取或写入共享 `.hy/session/current.yaml`。
 
 **未绑定会话入口门禁（执行型请求）**：首次收到会推进需求、开发、修复、复检、冒烟或 iteration 沉淀的 `/hy-*` 或自然语言请求时，先运行 `python3 happlylong.py session show`。纯问答、`/hy-spec`、`/hy-guide`、`/hy-roles`、项目/软链接入、原型目录初始化/查看、全局项目看板、框架诊断、框架源码维护与开源/发版准备，以及 `/hy-knowledge bootstrap` 不要求业务迭代绑定。稳定身份存在但结构化结果为 `active: false`（`entry_gate.policy: ask_first_bind_or_create`）时：
 
@@ -72,7 +72,7 @@ happlylong/                     ← 框架根（本文件所在目录）
 
 **原型直接预览**：`prototype preview {project}` 返回本地入口，`prototype preview {project} --open` 通过系统默认浏览器打开文件 URI，均不启动服务。`show` 展示 `preview_mode: file` 和 `entry_uri`；schema 1 旧清单未填写 `preview_mode` 时按 `file` 处理，入口限 `.html`/`.htm`。原型必须可在浏览器直接打开本地 HTML（`file://`），使用相对 CSS、经典脚本、媒体路径或内联资源；不得要求用户先运行 Node/npm、服务或构建。演示数据放在本地经典脚本或 HTML 内，不依赖本地 JSON 的 `fetch`、ES module、CDN 或 service worker。浏览器若限制文件页存储，需显示仅当前页有效的状态并提供导出，不能自动迁移旧 HTTP 来源的数据。标为 `ready` 前须实际以 `file://` 打开并验证关键交互、资源和存储退化，静态元数据检查不能替代运行验证。
 
-**全局项目看板**：`/hy-dashboard` 通过 `python3 happlylong.py dashboard` 读取项目注册表、仓库登记与迭代状态，在 `workspace/dashboard.html` 生成或刷新同一份快照。HTML 可直接离线打开，加 `--open` 可在系统默认浏览器打开。看板只读取业务数据，不改变会话绑定或迭代状态。
+**全局项目看板**：`/hy-dashboard` 通过 `python3 happlylong.py dashboard` 读取项目注册表、仓库登记与迭代状态，在 `workspace/dashboard.html` 生成或刷新同一份快照。HTML 可直接离线打开，加 `--open` 可在系统默认浏览器打开。左侧项目目录默认按最后会话时间排序，可在目录上方切换为按迭代数量排序，选择只在当前页面有效；最后会话时间取「会话最近一次绑定到该项目的时间」与「该项目迭代最近一次更新时间」中较晚的一个，由看板只读会话绑定得出。仓库目录下有 `.git` 即视为已纳入 Git，看板只看这一处、不调用 git；左侧项目名旁用图标标记，右侧项目名后与仓库清单里也标出，只有部分仓库纳入时写明比例。看板只读不写：读取业务数据、会话绑定与仓库目录下的 `.git`，不改变会话绑定、迭代状态或仓库。
 
 **指令语言**：Skill 源在 `.hy/i18n/{zh,en}/skills/`；`.agents/skills/` 与本文件为安装产物，由 `python3 happlylong.py lang zh|en` 切换（首次 `init` 按系统 locale 探测一次并固定）。修改指令请改对应语言源后重跑切换命令。
 
@@ -123,7 +123,10 @@ P0 → 立即中止 + 说明 + 修正建议；P1 → 警告并修正；P2（建�
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-11 | 看板标出已纳入 Git 的项目：左侧图标、右侧项目名后的标记与仓库清单逐个标注，部分纳入时写明比例；判断只看仓库目录下是否有 `.git`。 |
+| 2026-12-10 | 看板左侧项目目录可排序：默认按最后会话时间，可切换为按迭代数量；最后会话时间只读取自会话绑定与迭代元数据。 |
 | 2026-11-18 | 增加全局项目看板 `/hy-dashboard`，生成或刷新单份本地 HTML。 |
+| 2026-11-17 | Cursor 会话身份自动读取 `CURSOR_CONVERSATION_ID`，排在可移植 `HY_SESSION_ID` 之后、`CODEX_THREAD_ID` 之前。 |
 | 2026-11-13 | 后端 Compose 配置增补缺项，先经用户批准再实施，固定容器命名并复用。 |
 | 2026-10-16 | 原型改为可直接打开的本地 HTML，增加预览命令与文件页验证、存储退化规则。 |
 | 2026-10-15 | 增加项目级产品原型目录及来源、模拟和阶段隔离规则。 |

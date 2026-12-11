@@ -24,7 +24,7 @@ metadata:
 
 - **Product prototype**: `workspace/{project}/prototype/` demonstrates complete flows across iterations, tracing versions through source iterations and coverage. Prototype `ready` does not pass business ACs or complete stages.
 - **State machine SSOT**: `workspace/{project}/iterations/{id}/_index.yaml → stages` (prd/dev/smoke; contract closure recorded in the separate `contract` field).
-- **Session**: every agent session owns one atomically written binding file at `.hy/session/bindings/{hash}.yaml`; omitted command arguments are filled only from the current session. Both active and previous records must explicitly carry `project`, `iteration_id`, and the canonical `iteration_path`, uniquely pointing to `workspace/{project}/iterations/{iteration_id}`. Identity precedence is a leading `--session-id` → `HY_SESSION_ID` → `CODEX_THREAD_ID`. Every entry point maps the same ID to the same digest, and the raw ID is never persisted. Without a trustworthy ID or a consistent workspace scope, commands fail closed and never fall back to the shared `.hy/session/current.yaml`.
+- **Session**: every agent session owns one atomically written binding file at `.hy/session/bindings/{hash}.yaml`; omitted command arguments are filled only from the current session. Both active and previous records must explicitly carry `project`, `iteration_id`, and the canonical `iteration_path`, uniquely pointing to `workspace/{project}/iterations/{iteration_id}`. Identity precedence is a leading `--session-id` → `HY_SESSION_ID` → `CURSOR_CONVERSATION_ID` → `CODEX_THREAD_ID`. Every entry point maps the same ID to the same digest, and the raw ID is never persisted. Without a trustworthy ID or a consistent workspace scope, commands fail closed and never fall back to the shared `.hy/session/current.yaml`.
 - **Unbound entry**: an execution-oriented `/hy-*` or natural-language request starts with `session show`; if unbound, run `iter list` and enter an Ask-First loop in which the user chooses either an existing iteration or a new one. Only explicit `/hy-req --title` is a definite new-PRD signal and may create directly after resolving the project. The workspace dashboard, framework-source maintenance, diagnostics, and open-source/release preparation are exempt from this gate.
 
 ## Command quick reference
@@ -55,7 +55,7 @@ Tool-side commands (`python3 happlylong.py [--session-id ID] …`): `--session-i
 | Smoke failed | `/hy-fix` (fix) → `/hy-test` (rerun failed items) |
 | Implementation quality doubts | `/hy-review` |
 | Switch project/iteration | `python3 happlylong.py session set {project} {iteration_id}` or open a new `/hy-req`; `session back` returns to the previous binding |
-| Run multiple agents or sessions concurrently | Codex isolates them automatically through `CODEX_THREAD_ID`. For every other agent, set a stable, unique `HY_SESSION_ID` in each session's launch environment, keep it unchanged across compaction, and then run `session set` or `/hy-req`; reuse an ID only for a serial handoff of the same logical session, never for concurrent writers |
+| Run multiple agents or sessions concurrently | Cursor isolates chats through `CURSOR_CONVERSATION_ID` and Codex through `CODEX_THREAD_ID`. For every other agent, set a stable, unique `HY_SESSION_ID` in each session's launch environment, keep it unchanged across compaction, and then run `session set` or `/hy-req`; reuse an ID only for a serial handoff of the same logical session, never for concurrent writers |
 | Onboard a new project | `/hy-project` (three modes: single repo / FE+BE / shared backend + subproject) |
 | Build or inspect a product prototype | `prototype init {project}` → build from explicit roadmap/PRD/coverage → `prototype show {project}` → double-click the HTML or run `prototype preview {project} --open`; start no server, verify file-page interactions, disclose mocks, and keep business stages independent |
 | See all projects and iteration progress | `/hy-dashboard` → open `workspace/dashboard.html`. Rerun the skill to refresh the snapshot. |
@@ -85,10 +85,11 @@ Tool-side commands (`python3 happlylong.py [--session-id ID] …`): `--session-i
 | Date | Change |
 |------|--------|
 | 2026-11-18 | Add `/hy-dashboard` to create or refresh a single local HTML snapshot. |
+| 2026-11-17 | Add Cursor's `CURSOR_CONVERSATION_ID` to session identity. |
 | 2026-10-15 | Add project-level prototype paths, source traceability, and business-delivery boundaries. |
 
 ## [Next Steps]
 
 - New requirement → `/hy-req --project {project} --title {title}`
-- Health-check the environment first → `python3 happlylong.py --session-id {stable-session-id} doctor` (omit the leading option when `HY_SESSION_ID` or Codex's automatic identity is already available)
+- Health-check the environment first → `python3 happlylong.py --session-id {stable-session-id} doctor` (omit the leading option when `HY_SESSION_ID` or a Cursor/Codex automatic identity is already available)
 - See constraints and the quality bar → `/hy-spec`

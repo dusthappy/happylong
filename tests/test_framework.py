@@ -14,11 +14,13 @@ import importlib.util
 import io
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -109,14 +111,24 @@ class TestSessionIsolation(unittest.TestCase):
         hy.SESSION_ID_OVERRIDE = "portable-a"
         cli_path, cli_source, cli_key = hy.resolve_session_scope({
             "HY_SESSION_ID": "env-other",
+            "CURSOR_CONVERSATION_ID": "cursor-other",
             "CODEX_THREAD_ID": "codex-other",
         })
         hy.SESSION_ID_OVERRIDE = None
         env_path, env_source, env_key = hy.resolve_session_scope({
             "HY_SESSION_ID": "portable-a",
+            "CURSOR_CONVERSATION_ID": "cursor-other",
             "CODEX_THREAD_ID": "codex-other",
         })
+        cursor_path, cursor_source, _ = hy.resolve_session_scope({
+            "CURSOR_CONVERSATION_ID": "cursor-a",
+            "CODEX_THREAD_ID": "codex-a",
+        })
+        other_cursor_path, _, _ = hy.resolve_session_scope({
+            "CURSOR_CONVERSATION_ID": "cursor-b",
+        })
         codex_path, codex_source, _ = hy.resolve_session_scope({
+            "CURSOR_CONVERSATION_ID": "   ",
             "CODEX_THREAD_ID": "codex-a",
         })
         other_path, _, _ = hy.resolve_session_scope({
@@ -125,11 +137,15 @@ class TestSessionIsolation(unittest.TestCase):
 
         self.assertEqual(cli_source, "--session-id")
         self.assertEqual(env_source, "HY_SESSION_ID")
+        self.assertEqual(cursor_source, "CURSOR_CONVERSATION_ID")
         self.assertEqual(codex_source, "CODEX_THREAD_ID")
         self.assertEqual((cli_path, cli_key), (env_path, env_key))
-        self.assertNotEqual(env_path, codex_path)
+        self.assertNotEqual(env_path, cursor_path)
+        self.assertNotEqual(cursor_path, other_cursor_path)
+        self.assertNotEqual(cursor_path, codex_path)
         self.assertNotEqual(codex_path, other_path)
         self.assertNotIn("portable-a", cli_path.name)
+        self.assertNotIn("cursor-a", cursor_path.name)
         self.assertNotIn("codex-a", codex_path.name)
         with self.assertRaises(hy.MissingSessionIdentityError):
             hy.resolve_session_scope({})
@@ -555,16 +571,37 @@ class TestDashboard(unittest.TestCase):
         hy.write_yaml_file(path, {"project": project, "title": f"Project {project}", "repos": repos or {}})
         return path
 
-    def _iteration(self, project, slug, title, status, smoke):
+    def _iteration(self, project, slug, title, status, smoke, updated=None):
         iteration_id = f"260918-feat-{slug}"
         path = self.workspace / project / "iterations" / iteration_id / "_index.yaml"
-        hy.write_yaml_file(path, {
+        record = {
             "id": iteration_id,
             "project": project,
             "title": title,
             "status": status,
             "stages": {"prd": "done", "dev": "in_progress" if status == "open" else "done", "smoke": smoke},
             "contract": "skipped",
+        }
+        if updated is not None:
+            record["updated"] = updated
+        hy.write_yaml_file(path, record)
+        return path
+
+    def _binding(self, name, project, bound, active=True):
+        """A session binding as the session commands leave it: the flag sits beside the bound project."""
+        hy.SESSION_BINDINGS_DIR.mkdir(parents=True, exist_ok=True)
+        path = hy.SESSION_BINDINGS_DIR / f"{name}.yaml"
+        hy.write_yaml_file(path, {
+            "schema": 3,
+            "session_source": "test",
+            "session_key": name,
+            "active": active,
+            "project": project,
+            "iteration_id": "260918-feat-initial",
+            "iteration_path": f"workspace/{project}/iterations/260918-feat-initial",
+            "title": "Initial",
+            "last_command": "iter new",
+            "last_command_at": bound,
         })
         return path
 
@@ -724,6 +761,211 @@ class TestDashboard(unittest.TestCase):
         self.assertNotEqual(result, 0, output)
         self.assertTrue(self.dashboard.is_symlink())
         self.assertEqual(outside.read_text(encoding="utf-8"), "existing content")
+
+    def test_dashboard_timestamp_reads_both_ways_of_writing_the_zone(self):
+        zone = timezone(timedelta(hours=8))
+        written = datetime(2026, 12, 10, 15, 23, 39, tzinfo=zone)
+        self.assertEqual(hy.dashboard_timestamp(written), written)
+        for text in ("2026-12-10T15:23:39+0800", "2026-12-10T15:23:39+08:00", " 2026-12-10 15:23:39+0800 "):
+            self.assertEqual(hy.dashboard_timestamp(text), written, text)
+        local = datetime.now().astimezone().tzinfo
+        self.assertEqual(hy.dashboard_timestamp("2026-12-10"), datetime(2026, 12, 10, tzinfo=local))
+        naive = hy.dashboard_timestamp("2026-12-10 15:23")
+        self.assertEqual((naive.replace(tzinfo=None), naive.tzinfo), (datetime(2026, 12, 10, 15, 23), local))
+        for unreadable in (None, "", "  ", "soon", "2026-13-45", 20261210, date(2026, 12, 10)):
+            self.assertIsNone(hy.dashboard_timestamp(unreadable), unreadable)
+
+    def test_dashboard_directory_orders_by_last_session_and_carries_the_sort_keys(self):
+        zone = timezone(timedelta(hours=8))
+        names = ("alpha", "beta", "gamma", "delta", "epsilon", "zeta")
+        for name in names:
+            self._project(name)
+        hy.write_yaml_file(self.registry, {"projects": {name: {} for name in names}})
+        # Iteration metadata carries a parsed timestamp; session bindings carry the text local_timestamp() writes.
+        alpha = self._iteration("alpha", "initial", "Alpha first", "open", "pending",
+                                updated=datetime(2026, 9, 10, 10, 0, tzinfo=zone))
+        self._iteration("beta", "first", "Beta first", "done", "pass")
+        self._iteration("beta", "second", "Beta second", "done", "pass")
+        gamma = self._iteration("gamma", "initial", "Gamma first", "open", "pending",
+                                updated="2026-09-20T18:45:12+08:00")
+        self._iteration("delta", "initial", "Delta first", "open", "pending")
+        bindings = [
+            self._binding("alpha", "alpha", "2026-09-05T08:00:00+0800"),
+            self._binding("beta", "beta", "2026-09-12T09:30:00+0800"),
+            self._binding("gamma", "gamma", "2026-09-01T08:00:00+0800"),
+            # A session that has let go of its binding dates nothing, however recent that was.
+            self._binding("zeta", "zeta", "2026-12-01T00:00:00+0800", active=False),
+        ]
+        sources_before = {path: path.read_bytes() for path in (alpha, gamma, *bindings)}
+
+        result, output = self._run()
+        self.assertEqual(result, 0, output)
+        page = self.dashboard.read_text(encoding="utf-8")
+        directory = page.split("<ul>", 1)[1].split("</ul>", 1)[0]
+        items = re.findall(r"<li .*?</li>", directory)
+        order = [re.search(r'href="#project-([a-z]+)"', item).group(1) for item in items]
+        self.assertEqual(order, ["gamma", "beta", "alpha", "delta", "epsilon", "zeta"])
+        counts = dict(zip(order, (int(re.search(r'data-iterations="(\d+)"', item).group(1)) for item in items)))
+        self.assertEqual(counts, {"gamma": 1, "beta": 2, "alpha": 1, "delta": 1, "epsilon": 0, "zeta": 0})
+        # gamma is dated by its iteration, beta by its session, alpha by its iteration again: always the later one.
+        for project, moment in zip(order, (datetime(2026, 9, 20, 18, 45, 12, tzinfo=zone),
+                                           datetime(2026, 9, 12, 9, 30, tzinfo=zone),
+                                           datetime(2026, 9, 10, 10, 0, tzinfo=zone))):
+            item = items[order.index(project)]
+            self.assertIn(f'data-session="{int(moment.timestamp())}"', item)
+            stamp = re.search(r'<time class="session" datetime="([^"]+)"', item).group(1)
+            self.assertEqual(datetime.fromisoformat(stamp), moment)
+            self.assertIn(">" + moment.astimezone().strftime("%Y-%m-%d %H:%M") + "</time>", item)
+        for project in ("delta", "epsilon", "zeta"):
+            item = items[order.index(project)]
+            self.assertIn('data-session=""', item)
+            self.assertIn('<span class="session none" title="Last session:', item)
+            self.assertIn(">No session recorded</span>", item)
+        # Only the directory is reordered; the sections keep the registry order.
+        sections = re.findall(r'<section class="project" id="project-([a-z]+)"', page)
+        self.assertEqual(sections, ["alpha", "beta", "delta", "epsilon", "gamma", "zeta"])
+        self.assertRegex(
+            page, r'<label class="sort" id="sort-field" hidden>Sort by\s*<select id="sort">'
+            r'\s*<option value="session" selected>Last session</option>'
+            r'\s*<option value="iterations">Iteration count</option>\s*</select>\s*</label>',
+        )
+        template = (ROOT / ".hy/dashboard.html.tpl").read_text(encoding="utf-8")
+        for contract in ("dataset.session", "dataset.iterations", 'id="sort"', 'id="sort-field"'):
+            self.assertIn(contract, template)
+        self.assertNotIn('<details class="notices">', page)
+        self.assertIn("with 0 data notices", output)
+        self.assertEqual({path: path.read_bytes() for path in (alpha, gamma, *bindings)}, sources_before)
+        self.assertEqual(sorted(path.name for path in hy.SESSION_BINDINGS_DIR.iterdir()),
+                         [f"{path.stem}.yaml" for path in bindings])
+
+    def test_dashboard_skips_unreadable_bindings_and_says_so(self):
+        self._project("alpha")
+        hy.write_yaml_file(self.registry, {"projects": {"alpha": {}}})
+        self._binding("alpha", "alpha", "2026-09-12T09:30:00+0800")
+        broken = hy.SESSION_BINDINGS_DIR / "broken.yaml"
+        broken.write_text("active: [", encoding="utf-8")
+        outside = self.root / "elsewhere" / "late.yaml"
+        outside.parent.mkdir()
+        outside.write_text("active: true\nproject: alpha\nlast_command_at: 2026-12-01T00:00:00+0800\n",
+                           encoding="utf-8")
+        linked = hy.SESSION_BINDINGS_DIR / "linked.yaml"
+        linked.symlink_to(outside)
+
+        result, output = self._run()
+        self.assertEqual(result, 0, output)
+        self.assertIn("with 2 data notices", output)
+        page = self.dashboard.read_text(encoding="utf-8")
+        self.assertIn('<details class="notices"><summary>Data notices (2)</summary>', page)
+        for name in ("broken", "linked"):
+            self.assertIn(f"A session binding could not be read and was skipped: "
+                          f".hy/session/bindings/{name}.yaml", page)
+        # The project keeps the time from the binding that could be read, and not the linked one.
+        item = re.search(r"<li data-session=\"(\d+)\" data-iterations=\"0\">", page)
+        self.assertEqual(datetime.fromtimestamp(int(item.group(1)), timezone(timedelta(hours=8))),
+                         datetime(2026, 9, 12, 9, 30, tzinfo=timezone(timedelta(hours=8))))
+        self.assertEqual(broken.read_text(encoding="utf-8"), "active: [")
+        self.assertTrue(linked.is_symlink())
+        self.assertEqual(outside.read_text(encoding="utf-8"),
+                         "active: true\nproject: alpha\nlast_command_at: 2026-12-01T00:00:00+0800\n")
+
+    def _repo(self, name, state):
+        """A repository target in the given Git state: a .git directory, a worktree-style .git file, plain, or absent."""
+        target = self.root / name
+        if state != "missing":
+            target.mkdir(parents=True)
+            if state == "worktree":
+                (target / ".git").write_text("gitdir: ../.git/worktrees/feature\n", encoding="utf-8")
+            elif state == "git":
+                (target / ".git").mkdir()
+        return target
+
+    def test_dashboard_repo_git_looks_only_for_a_git_entry_in_the_target(self):
+        for state in ("git", "worktree"):
+            target = self._repo(f"repo-{state}", state)
+            with self.subTest(state=state):
+                self.assertTrue(hy.dashboard_repo_git({"target": str(target)}))
+        plain = self._repo("repo-plain", "plain")
+        self.assertFalse(hy.dashboard_repo_git({"target": str(plain)}))
+        self.assertFalse(hy.dashboard_repo_git({"target": str(self.root / "repo-missing")}))
+        # A profile target may itself be a link to where the repository really lives.
+        linked = self.root / "repo-link"
+        linked.symlink_to(self._repo("repo-real", "git"), target_is_directory=True)
+        self.assertTrue(hy.dashboard_repo_git({"target": str(linked)}))
+        broken = self.root / "repo-broken"
+        broken.symlink_to(self.root / "repo-nowhere", target_is_directory=True)
+        self.assertFalse(hy.dashboard_repo_git({"target": str(broken)}))
+        self.assertFalse(hy.dashboard_repo_git({"target": "repo\u0000bad"}))
+
+    def test_dashboard_marks_git_projects_in_the_directory_and_headers(self):
+        targets = {
+            "tracked_web": self._repo("tracked-web", "git"),
+            "tracked_api": self._repo("tracked-api", "worktree"),
+            "shared_api": self._repo("shared-api", "git"),
+            "partial_web": self._repo("partial-web", "plain"),
+            "plain_web": self._repo("plain-web", "plain"),
+        }
+
+        def listing():
+            return {path.relative_to(self.root).as_posix(): (path.is_dir(), path.read_bytes() if path.is_file() else None)
+                    for target in targets.values() for path in target.rglob("*")}
+
+        before = listing()
+        self._project("tracked", {
+            "tracked_web": {"role": "frontend", "target": str(targets["tracked_web"])},
+            "tracked_api": {"role": "backend", "target": str(targets["tracked_api"])},
+        })
+        self._project("partial", {
+            "partial_web": {"role": "frontend", "target": str(targets["partial_web"]), "pending": True},
+            "shared_api": {"role": "backend", "target": str(targets["shared_api"]), "shared": True},
+        })
+        self._project("plain", {"plain_web": {"role": "frontend", "target": str(targets["plain_web"])}})
+        self._project("bare")
+        self._project("unprofiled")
+        (self.workspace / "unprofiled" / "profile.yaml").unlink()
+        names = ("tracked", "partial", "plain", "bare", "unprofiled")
+        hy.write_yaml_file(self.registry, {"projects": {name: {} for name in names}})
+
+        result, output = self._run()
+        self.assertEqual(result, 0, output)
+        page = self.dashboard.read_text(encoding="utf-8")
+        directory = page.split("<ul>", 1)[1].split("</ul>", 1)[0]
+        items = {re.search(r'href="#project-([a-z]+)"', item).group(1): item
+                 for item in re.findall(r"<li .*?</li>", directory)}
+        # The directory icon follows the project name: solid when every repository is under Git, hollow otherwise.
+        self.assertRegex(items["tracked"], r'<span>Project tracked<svg class="git" viewBox="0 0 16 16" role="img"')
+        self.assertRegex(
+            items["partial"], r'<span>Project partial<svg class="git partial" .*?<title>'
+            r'Git: 1 of 2 repositories are under version control \(shared_api\); not under Git: partial_web</title>',
+        )
+        for name in ("plain", "bare", "unprofiled"):
+            self.assertNotIn('class="git', items[name], name)
+        # The header repeats the mark after the name, with the share spelled out when only some repositories count.
+        self.assertRegex(
+            page, r'<header><h2 id="title-tracked">Project tracked</h2>'
+            r'<span class="git-mark"><svg class="git" viewBox="0 0 16 16" role="img" focusable="false">'
+            r'<title>Git: every repository is under version control</title>.*?</svg>Git</span><code>tracked</code></header>',
+        )
+        self.assertRegex(
+            page, r'<header><h2 id="title-partial">Project partial</h2>'
+            r'<span class="git-mark partial"><svg class="git partial" .*?'
+            r'<title>Git: 1 of 2 repositories are under version control \(shared_api\); not under Git: partial_web</title>'
+            r'.*?</svg>Git 1/2</span><code>partial</code></header>',
+        )
+        self.assertIn('<header><h2 id="title-plain">Project plain</h2><code>plain</code></header>', page)
+        # Inside a project each repository carries the icon on its own, so a partial project can be read repo by repo.
+        for repo in ("tracked_web", "tracked_api", "shared_api"):
+            self.assertRegex(page, rf'<code>{repo}</code><svg class="git" .*?<title>Under Git</title>')
+        self.assertRegex(page, r'<code>partial_web</code><span class="repo-tag">')
+        self.assertIn('<code>plain_web</code></li>', page)
+        self.assertEqual(page.count('<svg class="git"'), 5)
+        self.assertEqual(page.count('<svg class="git partial"'), 2)
+        for contract in (".git {", ".git.partial circle", ".git-mark.partial"):
+            self.assertIn(contract, (ROOT / ".hy/dashboard.html.tpl").read_text(encoding="utf-8"))
+        # Where a repository lives stays off the page, and looking for .git writes nothing there.
+        self.assertNotIn(str(self.root), page)
+        self.assertEqual(listing(), before)
+        self.assertFalse(self.session_dir.exists())
+        self.assertIn("with 1 data notices", output)
 
 
 class TestAuditReleaseFixes(unittest.TestCase):

@@ -119,6 +119,7 @@ GitHub 仓库设置基线：Description 一句话定位；Topics 建议 `ai-agen
 
 *修订历史*
 - 1.12（2026-11-18）：纳入全局看板模板，生成的 `workspace/dashboard.html` 随工作区留在本机。
+- 1.11（2026-11-17）：会话身份协议加入 Cursor 适配器，优先级为 `--session-id` → `HY_SESSION_ID` → `CURSOR_CONVERSATION_ID` → `CODEX_THREAD_ID`。
 - 1.10（2026-11-06）：将 ZCode 的 `.zcode/` 与自动生成的 `.zcodeignore` 明确归入本机层；通过 Git 忽略规则排除本机配置，发布扫描不增加豁免。
 - 1.9（2026-09-09）：发布清单按 Git NUL 分隔解析；补齐实际入库资源、运行时依赖、有效工作流步骤与 UTF-8 文本检查；明确启发式扫描/远端 CI 的证据边界与本机操作快照恢复约束。
 - 1.8（2026-09-04）：补齐 GitHub 发布准备：会话 active/previous 绑定强制归属唯一 `workspace/{project}`，`session show` 改为单一 YAML 契约；`release-check` 修正无 Git 枚举与私有名称映射解析，增加软链、双语清单/README/版本/Skill 收尾/社区模板、Dependabot、Action SHA 与本地链接检查；社区文件扩为完整双语。

@@ -50,6 +50,9 @@
     .directory a:hover { background: #e6efe9; }
     .directory span { min-width: 0; overflow-wrap: anywhere; }
     .directory small { color: var(--muted); font-size: .76rem; }
+    .directory .session { display: block; color: var(--muted); font-size: .72rem; }
+    .directory .sort { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .3rem .5rem .45rem; color: var(--muted); font-size: .82rem; }
+    .directory select { min-width: 0; min-height: 2.25rem; border: 1px solid #9eafa6; border-radius: .35rem; background: var(--white); padding: .2rem .4rem; color: var(--ink); font-size: .84rem; }
 
     .filters { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; margin-bottom: .95rem; }
     .filters label { display: grid; min-width: 0; gap: .2rem; color: var(--muted); font-size: .82rem; }
@@ -78,6 +81,12 @@
     .repo-grid code { font-size: .85rem; font-weight: 650; }
     .repo-grid li p { margin-top: .22rem; color: var(--muted); font-size: .79rem; overflow-wrap: anywhere; }
     .repo-tag { display: inline-block; margin-inline-start: .35rem; color: #315c4c; font-size: .72rem; }
+    .git { width: 1em; height: 1em; margin-inline-start: .22rem; vertical-align: -.14em; fill: currentColor; color: #315c4c; }
+    .git.partial { color: #7b9188; }
+    .git.partial circle { fill: none; stroke: currentColor; stroke-width: 1.4; }
+    .git-mark { color: #315c4c; font-size: .78rem; font-weight: 600; white-space: nowrap; }
+    .git-mark.partial { color: #5f756c; }
+    .git-mark .git { margin-inline-start: 0; }
     .repo-paths { display: grid; gap: .3rem; margin: .45rem 0; }
     .repo-paths > div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); align-items: baseline; gap: .4rem; }
     .repo-paths dt { color: var(--muted); font-size: .78rem; }
@@ -123,6 +132,8 @@
       .workspace { grid-template-columns: 14rem minmax(0, 1fr); gap: 1.5rem; }
       .directory { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow: auto; padding: .25rem; }
       .directory ul { display: block; }
+      /* The negative offset cancels the directory's padding, so the row sticks flush and no list item peeks above it. */
+      .directory .sort { position: sticky; top: -.25rem; z-index: 1; background: var(--paper); }
     }
   </style>
 </head>
@@ -144,6 +155,12 @@
       <nav class="directory" aria-labelledby="directory-title">
         <details id="project-directory" open>
           <summary id="directory-title">$navigation</summary>
+          <label class="sort" id="sort-field" hidden>$sort
+            <select id="sort">
+              <option value="session" selected>$sort_session</option>
+              <option value="iterations">$sort_iterations</option>
+            </select>
+          </label>
           <ul>$project_links</ul>
         </details>
       </nav>
@@ -182,9 +199,21 @@
 
       const search = document.getElementById("search");
       const status = document.getElementById("status");
+      const sort = document.getElementById("sort");
       const reset = document.getElementById("reset");
       const result = document.getElementById("result-count");
       const empty = document.getElementById("no-results");
+      const session = (entry) => Number(entry.item.dataset.session) || 0;
+      const iterations = (entry) => Number(entry.item.dataset.iterations) || 0;
+      const shown = (entry) => Number(entry.item.querySelector("small").textContent) || 0;
+      function order() {
+        // Sorting by iterations follows the number beside each name, which the filters narrow.
+        const key = sort.value === "session" ? session : shown;
+        const next = sort.value === "session" ? iterations : session;
+        entries.sort((left, right) => key(right) - key(left) || next(right) - next(left));
+        const list = document.querySelector(".directory ul");
+        for (const { item } of entries) list.append(item);
+      }
       function filter() {
         const query = search.value.trim().toLowerCase();
         const state = status.value;
@@ -212,10 +241,12 @@
         result.textContent = filtering
           ? result.dataset.projects + " " + projects + " · " + result.dataset.iterations + " " + iterations
           : "";
+        order();
       }
 
       search.addEventListener("input", filter);
       status.addEventListener("change", filter);
+      sort.addEventListener("change", order);
       reset.addEventListener("click", () => {
         search.value = "";
         status.value = "";
@@ -223,6 +254,7 @@
         filter();
       });
       document.getElementById("filters").hidden = false;
+      document.getElementById("sort-field").hidden = false;
       filter();
     })();
   </script>

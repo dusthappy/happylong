@@ -110,7 +110,7 @@ python happlylong.py link add example example "/abs/path/your-project" --role fu
 
 > 显式 `/hy-req --title` 是“新 PRD”信号：无论当前是否已绑定，都直接创建并绑定新迭代。未带 `--title` 时先按当前会话路由；若未绑定，则询问绑定已有还是创建新迭代。
 
-**跨 Agent 会话协议**：优先使用命令前的 `--session-id`，其次使用 `HY_SESSION_ID`，Codex 还可自动适配 `CODEX_THREAD_ID`。每个会话的绑定分别原子写入 `.hy/session/bindings/{hash}.yaml`；只保存带固定命名空间的 SHA-256 摘要，不落原始 ID。每条 active/previous 绑定都显式保存 `project`、`iteration_id`、`iteration_path`，且路径必须严格等于 `workspace/{project}/iterations/{iteration_id}`；读写时都会校验，不能用裸迭代 ID、最近记录或 cwd 猜 workspace。其他 Agent 应在**会话启动环境**中注入稳定且唯一的 `HY_SESSION_ID`：
+**跨 Agent 会话协议**：优先使用命令前的 `--session-id`，其次使用 `HY_SESSION_ID`，Cursor 自动适配 `CURSOR_CONVERSATION_ID`，Codex 自动适配 `CODEX_THREAD_ID`。`CURSOR_REQUEST_ID` 每轮都会变化，不能当作会话身份。每个会话的绑定分别原子写入 `.hy/session/bindings/{hash}.yaml`；只保存带固定命名空间的 SHA-256 摘要，不落原始 ID。每条 active/previous 绑定都显式保存 `project`、`iteration_id`、`iteration_path`，且路径必须严格等于 `workspace/{project}/iterations/{iteration_id}`；读写时都会校验，不能用裸迭代 ID、最近记录或 cwd 猜 workspace。其他 Agent 应在**会话启动环境**中注入稳定且唯一的 `HY_SESSION_ID`：
 
 ```bash
 export HY_SESSION_ID="claude:project-a:conversation-001"  # 每个会话唯一，整个长会话保持不变
@@ -174,6 +174,10 @@ python3 happlylong.py link apply myapp          # 目录就绪后一键补链
 ## 全局项目看板
 
 在 AI 对话中发送 `/hy-dashboard`，即可生成或刷新 `workspace/dashboard.html`。看板汇总所有已登记项目、前端与后端等仓库角色、全部迭代及其 PRD、开发、冒烟、契约和关闭状态。可搜索项目、仓库与迭代，也可按迭代的整体状态筛选。首次执行创建文件，后续执行更新同一路径。直接双击 HTML 即可离线查看，生成与查看均无需启动服务，也无需绑定业务迭代。生成的 HTML 随 `workspace/` 一起排除在 Git 之外。
+
+左侧的项目目录默认按最后会话时间排序，最近在做的项目排在前面，每个项目名下方标出这个时间。在目录上方可以把排序切换为按迭代数量，选择只在当前页面有效。最后会话时间取「会话最近一次绑定到该项目的时间」与「该项目迭代最近一次更新时间」中较晚的一个；刷新时只读取会话绑定，不改动它。右侧的项目分区仍按注册表顺序。
+
+看板还会标出哪些仓库已纳入 Git。仓库目录下有 `.git` 就算纳入，判断不调用 git，也不读仓库内容。左侧项目名旁的图标在全部仓库都已纳入时是实心，只有部分仓库纳入时是空心；右侧项目名后写明 `Git` 或 `Git 3/4` 这样的比例，鼠标悬停可以看到具体是哪些仓库，仓库清单里每个仓库也各自标出。没有标记，说明这个项目没有任何仓库纳入 Git。
 
 要在看板上标出同仓的前后端目录，可在 `workspace/{project}/profile.yaml` 中为现有的 `role: fullstack` 仓库登记 `fullstack_paths`：
 
@@ -239,7 +243,7 @@ workspace/            业务项目位（本机私有，整目录不入库）：_
 - **仓库里为什么没有 workspace/？** `workspace/` 是本机业务区（真实项目、注册表、迭代产物），**整目录不入库**；框架层通用规范在根目录 `shared/`，虚构示例在 `examples/`。
 - **改了共享后端仓，怎么避免影响其他项目？** 共享仓按 `backend_apps.{name}.paths` 路由到子项目目录，`hy-dev` 自动路由；跨子项目的改动属于 scope 卡点，会停下确认。
 - **迭代何时关闭？** `/hy-test` 全 pass 后由你提交业务代码，再执行 `python3 happlylong.py iter close`（要求 smoke=pass）。
-- **多个 AI 会话会不会串到同一迭代？** Codex 自动按 `CODEX_THREAD_ID` 隔离；其他 Agent 必须为每个会话设置稳定且唯一的 `HY_SESSION_ID`（或始终传同一个 `--session-id`）。没有可信 ID 时会直接报错，不会共享 `current.yaml`。`session show/set/back/clear`、`iter new` 和依赖绑定的 `iter show/close` 都只作用于当前会话；显式同时传 `--project` 与 `--iteration-id` 的 show/close 可绕过会话补全。
+- **多个 AI 会话会不会串到同一迭代？** Cursor 自动按 `CURSOR_CONVERSATION_ID` 隔离，Codex 自动按 `CODEX_THREAD_ID` 隔离；其他 Agent 必须为每个会话设置稳定且唯一的 `HY_SESSION_ID`（或始终传同一个 `--session-id`）。没有可信 ID 时会直接报错，不会共享 `current.yaml`。`session show/set/back/clear`、`iter new` 和依赖绑定的 `iter show/close` 都只作用于当前会话；显式同时传 `--project` 与 `--iteration-id` 的 show/close 可绕过会话补全。
 - **新会话没有绑定就直接说“继续开发”会怎样？** 代理先展示可用迭代并询问绑定已有还是创建新的，直到选择有效目标或取消；不会自动选择“最近迭代”。若输入的是 `/hy-req --title "..."`，则明确视为新 PRD 并直接创建新迭代。
 - **旧版 `.hy/session/current.yaml` 怎么迁移？** 它不会被自动读取。先为当前 Agent 配置稳定 ID，再根据旧文件中的 `project` 与 `iteration_id` 执行 `python3 happlylong.py session set {project} {iteration_id}`；旧文件仅保留作人工核对。
 - **如何保证发布内容不泄露隐私？** 见 [.hy/opensource.md](.hy/opensource.md)：三层隔离模型 + 发布前扫描清单（真实项目名模式源在本机私有文件，不入库）。
@@ -252,6 +256,8 @@ workspace/            业务项目位（本机私有，整目录不入库）：_
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-11 | 说明看板如何标出已纳入 Git 的项目与仓库。 |
+| 2026-12-10 | 说明看板左侧项目目录的排序方式与最后会话时间的口径。 |
 | 2026-11-19 | 说明如何为全栈仓库登记前后端目录并在看板查看。 |
 | 2026-11-18 | 增加全局项目看板 `/hy-dashboard`，生成或刷新单份本地 HTML。 |
 | 2026-11-06 | 增加可选飞书 CLI 与图片本地化指南入口，沿用迭代附件和现有技能链路。 |

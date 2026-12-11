@@ -59,7 +59,8 @@ SHARED_DIR = ROOT / "shared"
 HY_DIR = ROOT / ".hy"
 SESSION_DIR = HY_DIR / "session"
 SESSION_BINDINGS_DIR = SESSION_DIR / "bindings"
-SESSION_ID_ENV_VARS = ("HY_SESSION_ID", "CODEX_THREAD_ID")
+# 第一个非空值生效。HY_SESSION_ID 供跨 Agent 交接；后两项由 Cursor / Codex 注入。
+SESSION_ID_ENV_VARS = ("HY_SESSION_ID", "CURSOR_CONVERSATION_ID", "CODEX_THREAD_ID")
 SESSION_ID_MAX_LENGTH = 512
 SESSION_BINDING_SCHEMA = 3
 SESSION_HASH_NAMESPACE = b"happlylong.session.v1\0"
@@ -117,6 +118,9 @@ UI_EN: dict[str, str] = {
     "无法读取迭代目录: {}": "Could not read iteration directory: {}",
     "缺少或无法读取迭代元数据: {}": "Iteration metadata is missing or unreadable: {}",
     "迭代状态缺少或无效: {} ({})": "Iteration statuses are missing or invalid: {} ({})",
+    "无法读取会话绑定目录，最后会话时间可能不全: {}":
+        "Could not read the session binding directory, so last session times may be incomplete: {}",
+    "会话绑定无法读取，已跳过: {}": "A session binding could not be read and was skipped: {}",
     "配置必须是 YAML 对象: {}": "configuration must be a YAML object: {}",
     "配置字段无效: {} ({})": "invalid configuration field: {} ({})",
     "操作失败，恢复记录见 {}: {}": "operation failed; recovery snapshot: {}: {}",
@@ -286,7 +290,7 @@ UI_EN: dict[str, str] = {
     "上一绑定的迭代不存在: {}": "previous-bound iteration not found: {}",
     "会话已清空": "session cleared",
     "会话作用域: {} ｜ 绑定文件: {}": "session scope: {} | binding file: {}",
-    "无法确定稳定会话 ID。请在 Agent 启动环境设置 HY_SESSION_ID，或在子命令前加 --session-id；为避免并行串线，已拒绝回退 current.yaml": "cannot determine a stable session ID. Set HY_SESSION_ID in the agent launch environment, or add --session-id before the subcommand; refusing to fall back to current.yaml to prevent sessions from being cross-wired",
+    "无法确定稳定会话 ID。Cursor 注入 CURSOR_CONVERSATION_ID，Codex 注入 CODEX_THREAD_ID；其他 Agent 请设置 HY_SESSION_ID，或在子命令前加 --session-id；为避免并行串线，已拒绝回退 current.yaml": "cannot determine a stable session ID. Cursor injects CURSOR_CONVERSATION_ID and Codex injects CODEX_THREAD_ID; other agents must set HY_SESSION_ID, or add --session-id before the subcommand; refusing to fall back to current.yaml to prevent sessions from being cross-wired",
     "会话 ID 不能为空": "session ID must not be empty",
     "会话 ID 过长（最大 {} 个字符）": "session ID is too long (maximum {} characters)",
     "会话 ID 含控制字符，已拒绝": "session ID contains control characters and was rejected",
@@ -299,7 +303,7 @@ UI_EN: dict[str, str] = {
     "会话绑定 {} 的迭代 ID 非法: {}": "session binding {} has an invalid iteration ID: {}",
     "会话绑定 {} 的路径不属于指定 workspace 项目: {}（应为 {}）": "session binding {} path does not belong to the selected workspace project: {} (expected {})",
     "未配置稳定会话身份（绑定相关命令将拒绝执行）": "stable session identity is not configured (binding-dependent commands will be rejected)",
-    "稳定且唯一的跨 Agent 会话 ID（须放在子命令前；优先于 HY_SESSION_ID）": "stable, unique cross-agent session ID (place before the subcommand; takes precedence over HY_SESSION_ID)",
+    "稳定且唯一的跨 Agent 会话 ID（须放在子命令前；优先于 HY_SESSION_ID 与平台适配器）": "stable, unique cross-agent session ID (place before the subcommand; takes precedence over HY_SESSION_ID and platform adapters)",
     "写入会话绑定失败 {}: {}": "failed to write session binding {}: {}",
     "临时会话文件清理失败: {}（{}）": "failed to clean up temporary session file: {} ({})",
     "当前会话未绑定。执行型请求前必须 Ask-First: 选择绑定已有迭代（先 iter list，再 session set）或创建新迭代（/hy-req --title）；禁止自动选择": "the current session is unbound. Before an execution request, Ask-First whether to bind an existing iteration (iter list, then session set) or create a new one (/hy-req --title); never choose automatically",
@@ -577,7 +581,7 @@ def resolve_session_scope(environ: Mapping[str, str] | None = None) -> tuple[Pat
                 break
     if raw_session_id is None:
         raise MissingSessionIdentityError(ui(
-            "无法确定稳定会话 ID。请在 Agent 启动环境设置 HY_SESSION_ID，或在子命令前加 --session-id；为避免并行串线，已拒绝回退 current.yaml"
+            "无法确定稳定会话 ID。Cursor 注入 CURSOR_CONVERSATION_ID，Codex 注入 CODEX_THREAD_ID；其他 Agent 请设置 HY_SESSION_ID，或在子命令前加 --session-id；为避免并行串线，已拒绝回退 current.yaml"
         ))
     normalized = validate_session_id(raw_session_id)
     session_key = hashlib.sha256(SESSION_HASH_NAMESPACE + normalized.encode("utf-8")).hexdigest()
@@ -1540,6 +1544,55 @@ def dashboard_title(value: Any, fallback: str) -> str:
     return value.strip() if isinstance(value, str) and value.strip() else fallback
 
 
+def dashboard_timestamp(value: Any) -> datetime | None:
+    """看板里的一个时刻：接受会话绑定与迭代元数据里的本地时间写法，读不懂的当作没有记录。"""
+    if isinstance(value, datetime):
+        moment = value
+    else:
+        text = value.strip() if isinstance(value, str) else ""
+        if not text:
+            return None
+        # local_timestamp() 写时区时不带冒号，这里两种写法都认。
+        text = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", text)
+        try:
+            moment = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=datetime.now().astimezone().tzinfo)
+    return moment
+
+
+def dashboard_session_times(issues: list[str]) -> dict[str, datetime]:
+    """各项目最近一次有会话绑定到它的时间。
+
+    只读会话绑定目录：没有目录就是没有记录；读不懂的文件跳过并提醒，不让看板因此失败。
+    只看当前绑定到该项目的会话，已经切到别的项目的会话说明不了它。
+    """
+    times: dict[str, datetime] = {}
+    try:
+        paths = sorted(checked_path(SESSION_BINDINGS_DIR).glob("*.yaml"))
+    except (HyError, OSError):
+        issues.append(ui("无法读取会话绑定目录，最后会话时间可能不全: {}",
+                         SESSION_BINDINGS_DIR.relative_to(ROOT).as_posix()))
+        return times
+    for path in paths:
+        try:
+            data = read_yaml_file(path, default={})
+        except (HyError, OSError):
+            issues.append(ui("会话绑定无法读取，已跳过: {}", path.relative_to(ROOT).as_posix()))
+            continue
+        if not isinstance(data, dict) or not data.get("active"):
+            continue
+        project = data.get("project")
+        moment = dashboard_timestamp(data.get("last_command_at"))
+        if isinstance(project, str) and moment is not None:
+            known = times.get(project)
+            if known is None or moment > known:
+                times[project] = moment
+    return times
+
+
 def dashboard_iteration(directory: Path, issues: list[str]) -> dict[str, Any]:
     source = (directory / "_index.yaml").relative_to(ROOT).as_posix()
     try:
@@ -1563,6 +1616,7 @@ def dashboard_iteration(directory: Path, issues: list[str]) -> dict[str, Any]:
         "status": states["status"],
         "stages": {stage: states[stage] for stage in STAGES},
         "contract": states["contract"],
+        "updated": dashboard_timestamp(meta.get("updated")),
     }
 
 
@@ -1581,6 +1635,17 @@ def dashboard_project_iterations(project: str, issues: list[str]) -> list[dict[s
     ]
 
 
+def dashboard_repo_git(entry: dict[str, Any]) -> bool:
+    """登记的仓库是否已纳入 Git：只看目标目录下有没有 .git（目录，或 worktree/子模块的 .git 文件）。
+
+    不调用 git、不读仓库内容；目标不存在、读不到或没有 .git 都算未纳入。
+    """
+    try:
+        return (Path(str(entry["target"])) / ".git").exists()
+    except (OSError, ValueError):
+        return False
+
+
 def dashboard_repos(profile: dict[str, Any]) -> list[dict[str, Any]]:
     return [
         {
@@ -1590,6 +1655,7 @@ def dashboard_repos(profile: dict[str, Any]) -> list[dict[str, Any]]:
             "desc": entry.get("desc", ""),
             "shared": entry.get("shared", False),
             "pending": entry.get("pending", False),
+            "git": dashboard_repo_git(entry),
             "fullstack_paths": entry.get("fullstack_paths", {}),
             "backend_apps": [
                 {"id": app, "title": dashboard_title(settings.get("title"), app)}
@@ -1601,10 +1667,15 @@ def dashboard_repos(profile: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def collect_dashboard_projects() -> tuple[list[dict[str, Any]], list[str]]:
-    """Read dashboard fields only, without traversing repository links or session state."""
+    """Read dashboard fields without traversing repository links.
+
+    Each repository target is checked for a .git entry and nothing more. Session bindings are
+    read to date each project's last session, and are never written.
+    """
     registry = read_workspace_registry().get("projects", {})
     projects: list[dict[str, Any]] = []
     issues: list[str] = []
+    sessions = dashboard_session_times(issues)
     for name, entry in sorted(registry.items(), key=lambda pair: pair[0].casefold()):
         try:
             profile = read_profile(name)
@@ -1613,12 +1684,20 @@ def collect_dashboard_projects() -> tuple[list[dict[str, Any]], list[str]]:
             source = (WORKSPACE_ROOT / name / "profile.yaml").relative_to(ROOT).as_posix()
             issues.append(ui("无法读取项目档案: {}", source))
         title = dashboard_title(entry.get("title"), name)
+        iterations = dashboard_project_iterations(name, issues)
+        repos = dashboard_repos(profile)
+        # A session that kept working on an iteration without binding again shows in that iteration's update.
+        moments = [sessions.get(name), *(iteration["updated"] for iteration in iterations)]
+        known = [moment for moment in moments if moment is not None]
         projects.append({
             "id": name,
             "title": dashboard_title(profile.get("title"), title),
-            "repos": dashboard_repos(profile),
-            "iterations": dashboard_project_iterations(name, issues),
+            "repos": repos,
+            "git_tracked": [repo["id"] for repo in repos if repo["git"]],
+            "git_untracked": [repo["id"] for repo in repos if not repo["git"]],
+            "iterations": iterations,
             "profile_available": bool(profile),
+            "last_session": max(known) if known else None,
         })
     return projects, issues
 
@@ -2491,7 +2570,35 @@ DASHBOARD_COPY = {
     "notices": ("数据提醒", "Data notices"),
     "refresh": ("刷新此快照", "Refresh this snapshot"),
     "scroll": ("横向滑动查看全部阶段", "Scroll across to view every stage"),
+    "sort": ("排序", "Sort by"),
+    "sort_session": ("最后会话时间", "Last session"),
+    "sort_iterations": ("迭代数量", "Iteration count"),
+    "no_session": ("还没有会话记录", "No session recorded"),
+    "session_hint": (
+        "最后会话时间：会话最近一次绑定到该项目的时间，与该项目迭代最近一次更新的时间，取较晚者",
+        "Last session: the later of the most recent time a session bound to this project "
+        "and the most recent update to one of its iterations",
+    ),
+    "git": ("Git", "Git"),
+    "git_all": ("Git：全部仓库已纳入版本控制", "Git: every repository is under version control"),
+    "git_share": ("Git {count}/{total}", "Git {count}/{total}"),
+    "git_partial": (
+        "Git：{total} 个仓库里 {count} 个已纳入版本控制（{tracked}）；未纳入：{untracked}",
+        "Git: {count} of {total} repositories are under version control ({tracked}); not under Git: {untracked}",
+    ),
+    "git_repo": ("已纳入 Git", "Under Git"),
+    "list_separator": ("、", ", "),
 }
+
+# A branch glyph drawn from primitives: a stem with two nodes and one branch. No external asset.
+DASHBOARD_GIT_ICON = (
+    '<svg class="git{state}" viewBox="0 0 16 16" role="img" focusable="false">'
+    '<title>{label}</title>'
+    '<circle cx="4.5" cy="3.5" r="2"></circle><circle cx="4.5" cy="12.5" r="2"></circle>'
+    '<circle cx="11.5" cy="3.5" r="2"></circle>'
+    '<path d="M4.5 5.5v5M11.5 5.5c0 3.2-3.2 3.3-5.6 5.3" fill="none" stroke="currentColor" stroke-width="1.5">'
+    '</path></svg>'
+)
 
 DASHBOARD_STATES = {
     None: ("未记录", "Unrecorded", "neutral"),
@@ -2517,6 +2624,34 @@ def dashboard_state(value: str | None, language: int, *, overall: bool = False) 
 def dashboard_badge(value: str | None, language: int, *, overall: bool = False) -> str:
     label, tone = dashboard_state(value, language, overall=overall)
     return f'<span class="badge {tone}" data-value="{escape_html(value or "")}">{escape_html(label)}</span>'
+
+
+def render_dashboard_git_icon(label: str, *, partial: bool = False) -> str:
+    return DASHBOARD_GIT_ICON.format(state=" partial" if partial else "", label=label)
+
+
+def render_dashboard_git_mark(tracked: list[str], untracked: list[str], copy: dict[str, str], *,
+                              text: bool = False) -> str:
+    """项目的 Git 标记：仓库全部已纳入是实心图标，部分纳入是空心图标；text=True 时再带一行文字。
+
+    一个仓库都没纳入时不画，所以没有标记就是没有 Git。
+    """
+    if not tracked:
+        return ""
+    partial = bool(untracked)
+    state = " partial" if partial else ""
+    share = {"count": len(tracked), "total": len(tracked) + len(untracked)}
+    if partial:
+        names = copy["list_separator"]
+        label = copy["git_partial"].format(
+            tracked=names.join(escape_html(name) for name in tracked),
+            untracked=names.join(escape_html(name) for name in untracked), **share)
+        caption = copy["git_share"].format(**share)
+    else:
+        label, caption = copy["git_all"], copy["git"]
+    icon = render_dashboard_git_icon(label, partial=partial)
+    # The copy is escaped before formatting, and the names are escaped on their way in.
+    return f'<span class="git-mark{state}">{icon}{caption}</span>' if text else icon
 
 
 def render_dashboard_fullstack_paths(directories: dict[str, list[str]], copy: dict[str, str]) -> str:
@@ -2558,7 +2693,8 @@ def render_dashboard_repos(project: dict[str, Any], copy: dict[str, str]) -> str
             if repo["backend_apps"]:
                 apps = " · ".join(escape_html(app["title"] or app["id"]) for app in repo["backend_apps"])
                 details.append(f'<p>{copy["apps"]} · {apps}</p>')
-            items.append(f'<li><code>{escape_html(repo["id"])}</code>{tag_markup}{"".join(details)}</li>')
+            git = render_dashboard_git_icon(copy["git_repo"]) if repo["git"] else ""
+            items.append(f'<li><code>{escape_html(repo["id"])}</code>{git}{tag_markup}{"".join(details)}</li>')
         if not items and (has_fullstack or group in ("fullstack", "lib")):
             continue
         contents = f'<ul>{"".join(items)}</ul>' if items else f'<p class="note">{copy["no_repo"]}</p>'
@@ -2587,24 +2723,54 @@ def render_dashboard_iterations(project: dict[str, Any], copy: dict[str, str], l
             f'<table><thead><tr>{headings}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>')
 
 
+def dashboard_directory_order(project: dict[str, Any]) -> tuple[float, int, str]:
+    """左侧目录的默认顺序：最后会话在前，其次迭代多的，最后按名称；没有会话记录的排在所有有记录的之后。"""
+    moment = project["last_session"]
+    return (-(moment.timestamp() if moment is not None else 0.0), -len(project["iterations"]),
+            (project["title"] or project["id"]).casefold())
+
+
+def render_dashboard_navigation(project: dict[str, Any], copy: dict[str, str]) -> str:
+    """左侧目录的一行：项目、Git 标记、最后会话时间、迭代数；切换排序要用的值写进 data 属性。"""
+    project_id = escape_html(project["id"])
+    title = escape_html(project["title"] or project["id"])
+    count = len(project["iterations"])
+    git = render_dashboard_git_mark(project["git_tracked"], project["git_untracked"], copy)
+    moment = project["last_session"]
+    if moment is None:
+        stamp = ""
+        when = f'<span class="session none" title="{copy["session_hint"]}">{copy["no_session"]}</span>'
+    else:
+        local = moment.astimezone()
+        stamp = str(int(local.timestamp()))
+        # A record written as a date alone has no time of day worth showing.
+        clock = local.strftime(" %H:%M") if local.hour or local.minute else ""
+        when = (f'<time class="session" datetime="{local.isoformat(timespec="seconds")}" '
+                f'title="{copy["session_hint"]}">{local.strftime("%Y-%m-%d")}{clock}</time>')
+    return (f'<li data-session="{stamp}" data-iterations="{count}">'
+            f'<a href="#project-{project_id}"><span>{title}{git}{when}</span><small>{count}</small></a></li>')
+
+
 def render_dashboard(projects: list[dict[str, Any]], issues: list[str], template: Template) -> str:
     lang = resolve_language()
     language = int(lang == "en")
     copy = {key: escape_html(values[language]) for key, values in DASHBOARD_COPY.items()}
     seen_statuses: dict[str | None, int] = {}
-    sections, navigation = [], []
+    # The directory follows the last session; the sections below keep the registry order.
+    navigation = [render_dashboard_navigation(project, copy)
+                  for project in sorted(projects, key=dashboard_directory_order)]
+    sections = []
     for project in projects:
         project_id = escape_html(project["id"])
         title = escape_html(project["title"] or project["id"])
         anchor = f"project-{project_id}"
-        count = len(project["iterations"])
         for iteration in project["iterations"]:
             status = iteration["status"]
             seen_statuses[status] = seen_statuses.get(status, 0) + 1
         subtitle = f'<code>{project_id}</code>' if title != project_id else ""
-        navigation.append(f'<li><a href="#{anchor}"><span>{title}</span><small>{count}</small></a></li>')
+        git = render_dashboard_git_mark(project["git_tracked"], project["git_untracked"], copy, text=True)
         sections.append(f'<section class="project" id="{anchor}" aria-labelledby="title-{project_id}">'
-                        f'<header><h2 id="title-{project_id}">{title}</h2>{subtitle}</header>'
+                        f'<header><h2 id="title-{project_id}">{title}</h2>{git}{subtitle}</header>'
                         f'{render_dashboard_repos(project, copy)}'
                         f'{render_dashboard_iterations(project, copy, language)}</section>')
     status_options = []
@@ -2693,7 +2859,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--session-id",
         default=None,
-        help=ui("稳定且唯一的跨 Agent 会话 ID（须放在子命令前；优先于 HY_SESSION_ID）"),
+        help=ui("稳定且唯一的跨 Agent 会话 ID（须放在子命令前；优先于 HY_SESSION_ID 与平台适配器）"),
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

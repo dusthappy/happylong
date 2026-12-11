@@ -35,7 +35,7 @@ metadata:
 
 ### ① 检查点
 
-- 先确认当前 Agent 会话具备稳定身份：优先使用会话启动环境中的 `HY_SESSION_ID`（Codex 可自动使用 `CODEX_THREAD_ID`），或在每次工具调用的子命令前传同一个 `--session-id`。ID 必须在整个长会话及上下文压缩前后保持不变；不可用时停止并提示配置，禁止自行生成临时 ID。
+- 先确认当前 Agent 会话具备稳定身份：`--session-id` 优先于 `HY_SESSION_ID`，其后 Cursor 自动使用 `CURSOR_CONVERSATION_ID`，Codex 自动使用 `CODEX_THREAD_ID`。跨 Agent 交接时使用同一个 `HY_SESSION_ID` 或前置 `--session-id`。ID 必须在整个长会话及上下文压缩前后保持不变；以上都不可用时停止并提示配置，禁止自行生成临时 ID。
 - 运行 `python3 happlylong.py session show` 解析当前代理会话的独立绑定，按其状态路由（禁止直接读旧文件 `current.yaml`）：
   - **带 `--title`（最高优先级）** → 这是明确的新 PRD 信号。解析项目后直接走②新建并绑定，不出现“绑定已有/创建新迭代”二选一；即使会话已绑定也新开，旧绑定由工具保存到 `previous`。同日同 slug 冲突时让用户给新的 `--slug`（可附推荐后缀）或取消，禁止改成复用已有迭代。
   - **无 `--title` 且未绑定** → 运行 `python3 happlylong.py iter list [project]` 展示有效候选，Ask-First 询问“绑定已有迭代 / 创建新迭代”（可结合原始意图推荐，但禁止代选）。选择绑定时只补齐 project/iteration ID，执行 `session set` 并用 `session show` 验证，再重新进入本路由并恢复原始 `/hy-req`；选择创建时保留尾部正文，补齐项目并确认拟定的 title/slug/type，然后走②。项目或迭代无效、输入仍不足时不落任何产物，重新列候选并继续问；用户取消才结束。
@@ -132,6 +132,7 @@ workspace/{project}/iterations/{YYMMDD}-{type}-{slug}/
 
 | 日期 | 变更 |
 |------|------|
+| 2026-11-17 | Cursor 会话自动采用 `CURSOR_CONVERSATION_ID`，不再要求手填临时 ID。 |
 | 2026-11-06 | 增加按需加载飞书 CLI/图片下载指南，沿用迭代附件落点并隔离账号与业务数据。 |
 | 2026-10-16 | 明确需求引用的产品原型应可直接打开本地 HTML。 |
 | 2026-10-15 | 增加项目级产品原型的路径、来源与业务交付边界。 |
